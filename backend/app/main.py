@@ -1,0 +1,65 @@
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, status
+from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
+
+from app.config import settings
+from app.schemas.chat import AnalysisResponse, ChatRequest, ChatResponse
+from app.services.vision_engine import vision_engine
+from app.services.nlp_engine import nlp_engine
+
+@asynccontextmanager
+async def lifespan(app:FastAPI):
+    vision_engine.load_models()
+    nlp_engine.load_model()
+    yield
+
+app = FastAPI(title=settings.PROJECT_NAME,version=settings.VERSION,lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.post(f"{settings.API_V1_STR}/analyze", response_model=AnalysisResponse, status_code=status.HTTP_200_OK)
+async def analyze_medical_image(
+    file: UploadFile = File(...),
+    scan_type: str = Form(...)  
+):
+    if file.content_type not in ["image/jpeg", "image/png", "image/jpg"]:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported format.")
+    try:
+        file_bytes = await file.read()
+        label, confidence = vision_engine.analyze_image(file_bytes, scan_type)
+        if scan_type == 'ecg':
+            label_dict={'N': 'Normal beat',"S": 'Supraventricular premature beat',
+                "V": 'Premature ventricular contraction',
+                'F': 'Fusion of ventricular and normal beat',
+                'Q': 'Unclassifiable beat',
+                "M": 'Myocardial infarction (heart attack)'}
+            label = label_dict[label]
+        return AnalysisResponse(prediction=label, confidence=confidence)
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post(f"{settings.API_V1_STR}/chat", response_model=ChatResponse, status_code=status.HTTP_200_OK)
+async def converse_with_assistant(payload: ChatRequest):
+    try:
+        reply_text = nlp_engine.generate_response(
+            user_message=payload.user_message,
+            prediction=payload.prediction_context,
+            confidence=payload.confidence_context,
+            chat_history=payload.chat_history
+        )
+        return ChatResponse(reply=reply_text)
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Text Generation Pipeline Failure: {str(e)}"
+        )
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

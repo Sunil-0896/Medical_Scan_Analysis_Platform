@@ -1,0 +1,13 @@
+# Node.js dependencies
+node_modules/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Environment variables / secrets
+.env
+
+# OS files
+.DS_Store
+Thumbs.db
